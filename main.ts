@@ -136,6 +136,33 @@ function validateEntry(text: string): void {
   if (!amounts.includes(24.6)) {
     throw new Error("recipe is missing the 24.6 ml alcohol dilution line");
   }
+  // Cross-check the headline claims against the amounts: 5.4 ml of
+  // concentrate plus 24.6 ml of alcohol is the stated 30 ml bottle, and
+  // 5.4 / 30 is the stated ~18% strength.
+  const total = concentrate + 24.6;
+  if (Math.abs(total - 30) > 1e-9 || Math.abs(concentrate / total - 0.18) > 1e-9) {
+    throw new Error(
+      `recipe totals inconsistent: ${concentrate.toFixed(2)} ml concentrate ` +
+        `in ${total.toFixed(2)} ml total is not 18% of 30 ml`,
+    );
+  }
+  if (!text.includes("Makes 30 ml of finished spray at about 18% strength")) {
+    throw new Error("recipe is missing the 30 ml / 18% strength claim");
+  }
+  // Sections must appear in reading order; a shuffled recipe is a broken
+  // recipe even if every marker is present somewhere.
+  const order = [
+    "Materials for the concentrate (5.4 ml total)",
+    "Method",
+    "Patch-test",
+    "Wearing and storage",
+    "Adjusting the next batch",
+  ].map((marker) => text.indexOf(marker));
+  for (let i = 1; i < order.length; i++) {
+    if (order[i] <= order[i - 1]) {
+      throw new Error("recipe sections are out of order");
+    }
+  }
 }
 
 function main(): void {
