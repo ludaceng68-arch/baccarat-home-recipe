@@ -3,10 +3,14 @@
 //
 // The grader runs `node /bot/main.ts` (Node 22, no network, read-only /bot)
 // and reads the entry from $MAKEFUN_OUTPUT_DIR/entry.txt (default /output).
+// So this program does exactly three things: hold the entry text, write it
+// to entry.txt with one trailing newline, and print the same text.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+// The entry itself. The original inspired-by disclaimer is part of the
+// text, not a comment, so it always ships with the recipe.
 const ENTRY = `Saffron-Amber Home Blend — an original inspired-by recipe
 
 This is an original home blend built only from the public notes named in
@@ -88,34 +92,68 @@ too sweet, cut the ethyl maltol; too dry or woody, cut the cedar; not
 bright enough, raise the jasmine; not warm enough, raise the ambroxan.
 Write every change on the label — memory is not a formula.`;
 
-// Fail loudly if the recipe ever loses a required section — above all the
-// original inspired-by disclaimer, which must always ship with the entry.
-for (const marker of [
-  "original inspired-by recipe",
-  "not the commercial formula",
-  "Materials for the concentrate",
-  "Method",
-  "Patch-test",
-]) {
-  if (!ENTRY.includes(marker)) {
-    throw new Error(`recipe is missing required section: ${marker}`);
+// Where the grader expects the entry. An unset, empty, or whitespace-only
+// MAKEFUN_OUTPUT_DIR falls back to /output.
+function outputDir(): string {
+  const fromEnv = (process.env.MAKEFUN_OUTPUT_DIR ?? "").trim();
+  return fromEnv === "" ? "/output" : fromEnv;
+}
+
+// Fail loudly before writing if the recipe ever loses a required section —
+// above all the original inspired-by disclaimer, which must always ship
+// with the entry — or if its own numbers stop adding up.
+function validateEntry(text: string): void {
+  for (const marker of [
+    "original inspired-by recipe",
+    "not the commercial formula",
+    "Materials for the concentrate (5.4 ml total)",
+    "Method",
+    "Patch-test",
+    "Wearing and storage",
+  ]) {
+    if (!text.includes(marker)) {
+      throw new Error(`recipe is missing required section: ${marker}`);
+    }
+  }
+  if (text.trim().length === 0 || text.endsWith("\n")) {
+    throw new Error("recipe must be non-empty with no trailing newline in source");
+  }
+  // The concentrate amounts listed in the recipe must sum to the stated
+  // 5.4 ml, and 5.4 ml in 30 ml total is the stated ~18% strength. If a
+  // future edit changes an amount without updating the totals, catch it
+  // here instead of shipping a self-contradicting recipe.
+  const amounts = [...text.matchAll(/^- (\d+\.\d+) ml /gm)].map((m) =>
+    Number(m[1]),
+  );
+  const concentrate = amounts
+    .filter((ml) => ml < 10) // excludes the 24.6 ml alcohol dilution line
+    .reduce((sum, ml) => sum + ml, 0);
+  if (Math.abs(concentrate - 5.4) > 1e-9) {
+    throw new Error(
+      `concentrate amounts sum to ${concentrate.toFixed(2)} ml, expected 5.40 ml`,
+    );
+  }
+  if (!amounts.includes(24.6)) {
+    throw new Error("recipe is missing the 24.6 ml alcohol dilution line");
   }
 }
-if (ENTRY.trim().length === 0 || ENTRY.endsWith("\n")) {
-  throw new Error("recipe must be non-empty with no trailing newline in source");
+
+function main(): void {
+  validateEntry(ENTRY);
+  const dir = outputDir();
+  mkdirSync(dir, { recursive: true });
+  const entryPath = join(dir, "entry.txt");
+  // Exactly one trailing newline, matching what is printed below.
+  writeFileSync(entryPath, ENTRY + "\n", "utf8");
+  // Read back and verify byte-for-byte so a bad or partial write fails
+  // here, loudly, instead of silently scoring nothing.
+  const written = readFileSync(entryPath, "utf8");
+  if (written !== ENTRY + "\n") {
+    throw new Error(
+      `entry.txt mismatch: wrote ${written.length} chars, expected ${ENTRY.length + 1}`,
+    );
+  }
+  console.log(ENTRY);
 }
 
-const outDir = (process.env.MAKEFUN_OUTPUT_DIR ?? "").trim() || "/output";
-mkdirSync(outDir, { recursive: true });
-const entryPath = join(outDir, "entry.txt");
-// Exactly one trailing newline, matching what is printed.
-writeFileSync(entryPath, ENTRY + "\n", "utf8");
-
-// Read back and verify byte-for-byte so a bad write fails here, not silently.
-const written = readFileSync(entryPath, "utf8");
-if (written !== ENTRY + "\n") {
-  throw new Error(
-    `entry.txt mismatch: wrote ${written.length} chars, expected ${ENTRY.length + 1}`,
-  );
-}
-console.log(ENTRY);
+main();
